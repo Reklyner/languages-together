@@ -33,13 +33,14 @@ function fixProg(){ const old=S.prog, np={}, curP=S.profiles[S.cur];
   // pre-v13 progress (keyed by profile id only) was all Mandarin: it becomes {pid}_zh
   S.profiles.forEach((p,i)=>{ const z = p.id+'_zh';
     np[z] = conv(old[z]) || conv(old[p.id]) || (legacy && p===curP ? conv(old[i]) : null) || {w:{}};
-    Object.keys(LANGS).forEach(l=>{ const k=p.id+'_'+l, o=np[k]=np[k]||conv(old[k])||{w:{}}; o.w=o.w||{}; o.passed=o.passed||{}; o.boss=o.boss||{}; }); });
+    Object.keys(LANGS).forEach(l=>{ const k=p.id+'_'+l, o=np[k]=np[k]||conv(old[k])||{w:{}}; o.w=o.w||{}; o.passed=o.passed||{}; o.boss=o.boss||{}; o.pet=o.pet||{last:0,streak:0,days:0}; o.stk=o.stk||[]; }); });
   S.prog = np; }
 load(GUEST_KEY);
 const save = () => { localStorage.setItem(KEY, JSON.stringify(S)); window.onLocalSave && window.onLocalSave(); };
 // hooks for sync.js (cloud mode); guest mode needs none of this
 window.App = { get S(){return S;}, set S(v){S=v; fixProg();}, load, save:()=>localStorage.setItem(KEY, JSON.stringify(S)), home:()=>home(), GUEST_KEY };
-const P = () => { const p=S.profiles[S.cur], k=p&&p.id+'_'+LANG.code; return p ? (S.prog[k] = S.prog[k] || {w:{},passed:{},boss:{}}) : {w:{},passed:{},boss:{}}; };
+const P = () => { const p=S.profiles[S.cur], k=p&&p.id+'_'+LANG.code, o=p ? (S.prog[k] = S.prog[k] || {w:{},passed:{},boss:{}}) : {w:{},passed:{},boss:{}};
+  o.pet=o.pet||{last:0,streak:0,days:0}; o.stk=o.stk||[]; return o; };
 const shuffle = a => a.map(x=>[Math.random(),x]).sort((a,b)=>a[0]-b[0]).map(x=>x[1]);
 
 // ---- tones ----
@@ -130,11 +131,11 @@ function listen(w, done){
 const GAP = [0, 1, 5, 30, 180, 1440, 4320]; // minutes per box
 const rec0 = (id,d) => ((P().w[id]||{})[d]) || {box:0,due:0};
 function mark(id, d, ok){ const w = P().w[id] = P().w[id] || {}, p = w[d] || {box:0,due:0};
-  p.box = ok ? Math.min(p.box+1, GAP.length-1) : Math.max(0, p.box-1); p.due = Date.now()+GAP[p.box]*60000; w[d]=p; save(); }
+  p.box = ok ? Math.min(p.box+1, GAP.length-1) : Math.max(0, p.box-1); p.due = Date.now()+GAP[p.box]*60000; w[d]=p; if(typeof onMark==='function') onMark(); save(); }
 function seen(){}
 const star = (id,d) => Math.min(3, rec0(id,d).box);
-const stars = () => Object.values(P().w).reduce((n,w)=>n+Math.min(3,(w.say||{}).box||0)+Math.min(3,(w.hear||{}).box||0),0);
-const EXPLAIN = 'Stars: 1 per correct answer in Practice, 3 = mastered; a miss drops one.';
+const stars = () => Object.values(P().w).reduce((n,w)=>n+['say','hear','read'].reduce((m,d)=>m+Math.min(3,(w[d]||{}).box||0),0),0);
+const EXPLAIN = 'Stars: 1 per correct answer (say, listen and read are counted separately), 3 = mastered; a miss drops one.';
 const topicPct = t => { const ws=wordsOf(t.id); return Math.round(100*ws.filter(w=>star(w.id,'say')>=2&&star(w.id,'hear')>=2).length/ws.length); };
 const levelReady = L => THEMES.filter(t=>(t.level||1)===L).every(t=>topicPct(t)>=80);
 // vocab first: a level's Phrases & Conversation topics unlock once 80% of that level's vocab has 2+ stars both ways
@@ -149,7 +150,7 @@ function withReview(ws){ const L=curLevel(), old=WORDS.filter(w=>(w.level||1)<L 
 
 // ---- screens ----
 function header(){ const p=S.profiles[S.cur]; if(!p){ $('#who').textContent=''; return; } $('#who').textContent = LANG.flag+' '+p.av+' ⭐'+stars(); $('#who').title=EXPLAIN; }
-function home(){ if(cur) cur.finish(null,'left'); stopGame(); if(!window.signedIn) return window.showSignIn && window.showSignIn(); if(!S.profiles.length) return addPlayer(true);
+function home(){ if(cur) cur.finish(null,'left'); stopGame(); sessN=0; if(!window.signedIn) return window.showSignIn && window.showSignIn(); if(!S.profiles.length) return addPlayer(true);
   const pr=S.profiles[S.cur]; if(!pr.lang) return langPick(); setLang(pr.lang); header();
   app.innerHTML = `<div class="row">${S.profiles.map((p,i)=>`<button class="prof ${i==S.cur?'on':''}" data-i="${i}">
     <span class="av">${p.av}</span><input value="${p.name}" data-i="${i}" aria-label="name"><span class="del" data-i="${i}">✖</span></button>`).join('')}
@@ -157,6 +158,7 @@ function home(){ if(cur) cur.finish(null,'left'); stopGame(); if(!window.signedI
    <div class="row"><button class="big c1" id="mLearn">📚 Learn</button><button class="big c2" id="mPrac">🎯 Practice (say)</button>
    <button class="big c5" id="mHear">👂 Listen &amp; tap</button><button class="big c3" id="mPlay">👨‍👧‍👧 Play Together</button>
    <button class="big c4" id="mLvl">🏆 Level ${curLevel()}</button></div>
+   ${funHome()}
    <div class="row"><button class="big c2" id="mLang">${LANG.flag} ${LANG.name} · change language</button></div><p class="note">${EXPLAIN}</p>`;
   app.querySelectorAll('.prof').forEach(b=>b.onclick=e=>{ if(e.target.tagName==='INPUT') return; S.cur=+b.dataset.i; save(); home(); });
   app.querySelectorAll('.del').forEach(d=>d.onclick=e=>{ e.stopPropagation(); const i=+d.dataset.i;
@@ -166,7 +168,7 @@ function home(){ if(cur) cur.finish(null,'left'); stopGame(); if(!window.signedI
   $('#add').onclick=()=>addPlayer();
   app.querySelectorAll('.prof input').forEach(inp=>inp.onchange=()=>{ S.profiles[inp.dataset.i].name=inp.value.trim()||'?'; save(); });
   $('#mLearn').onclick=()=>themes(learn); $('#mPrac').onclick=()=>themes(practice); $('#mHear').onclick=()=>themes(hearTap);
-  $('#mPlay').onclick=()=>themes(playSetup); $('#mLvl').onclick=level; $('#mLang').onclick=langPick; }
+  $('#mPlay').onclick=()=>themes(playSetup); $('#mLvl').onclick=level; $('#mLang').onclick=langPick; funWire(); }
 function langPick(){ const p=S.profiles[S.cur]; $('#who').textContent=p.av+' '+p.name;
   app.innerHTML=`<div class="card"><h2>${p.name}, what are you learning?</h2><div class="row">${Object.values(LANGS).map(l=>
    `<button class="big c1 lang" data-l="${l.code}">${l.flag} ${l.name}<br><small>${l.native}</small></button>`).join('')}</div></div>`;
@@ -297,7 +299,7 @@ function chStart(L){ stopGame(); header();
   if($('#m1')) $('#m1').onclick=()=>challenge(L,true); $('#m0').onclick=()=>challenge(L,false); }
 function chTypes(w, mic){ if(w.ctx) return mic?['reply','reply','say']:['reply'];
   if(isSent(w)) return (mic?['say']:[]).concat(w.tiles.length>=3?['build','build','mean']:['mean']);
-  return (mic?['say']:[]).concat(['tap','read']); }
+  return (mic?['say']:[]).concat(charOpen(w)?['tap','read']:['tap']); }
 function chItems(L, mic){ const pool=WORDS.filter(w=>w.level<=L && (unlocked(w)||w.level===L)), wk=w=>star(w.id,'say')+star(w.id,'hear')+Math.random()*2;
   const pick=(ws,n)=>ws.slice().sort((a,b)=>wk(a)-wk(b)).slice(0,n);
   const now=pool.filter(w=>w.level===L), old=pool.filter(w=>w.level<L), nOld=old.length?Math.min(old.length,Math.round(CH_N/3)):0;
@@ -305,12 +307,13 @@ function chItems(L, mic){ const pool=WORDS.filter(w=>w.level<=L && (unlocked(w)|
 let chTimer=null;
 function challenge(L, mic){ stopGame(); const g=gameId, items=chItems(L,mic), st={i:0,lives:3,streak:0,best:0,score:0,right:0,missed:[]};
   window.__ch=items;   // for tests
-  const next=()=>{ if(g!==gameId) return; if(st.lives<=0 || st.i>=items.length) return chEnd(L,mic,st,items.length); show(items[st.i]); };
+  const next=()=>{ if(g!==gameId) return; if(st.lives<=0 || st.i>=items.length) return chEnd(L,mic,st,items.length-(st.free||0)); show(items[st.i]); };
   function show(it){ const w=it.w; let done=false; if(cur) cur.finish(null,'left');
     const head=`<div class="chbar"><b>Level ${L}</b><span>${st.i+1}/${items.length}</span><span>${'❤️'.repeat(st.lives)}${'🤍'.repeat(Math.max(0,3-st.lives))}</span><span class="fire">🔥${st.streak}</span><span>⭐${st.score}</span></div>
      <div class="tbar"><b id="tb"></b></div>`;
     const answer=ok=>{ if(done||g!==gameId) return; done=true; clearInterval(chTimer); if(cur) cur.finish(null,'left');
-      mark(w.id, it.type==='say'?'say':'hear', ok);
+      mark(w.id, it.type==='say'?'say':it.type==='read'?'read':'hear', ok);
+      if(!ok && it.type==='read'){ st.free=(st.free||0)+1; ding(false); $('#msg').innerHTML=`<span class="no">${w.hz}</span> ${pyHTML(w.py)}<div class="en">${w.en} · reading bonus, no ❤️ lost</div>`; st.i++; return setTimeout(next, 2600); }
       if(ok){ st.right++; st.streak++; st.best=Math.max(st.best,st.streak); st.score+=100+20*Math.min(st.streak,10); ding(true);
         let extra=''; if(st.streak%5===0 && st.lives<3){ st.lives++; extra=' ❤️ +1'; }
         $('#msg').innerHTML=`<span class="ok">✔</span>${extra?`<div class="en">🔥${st.streak} streak!${extra}</div>`:''}`; }
@@ -324,7 +327,7 @@ function challenge(L, mic){ stopGame(); const g=gameId, items=chItems(L,mic), st
       b.classList.add(ok?'right':'wrong'); const r=app.querySelector(`.choice[data-id="${CSS.escape(w.id)}"]`); if(r) r.classList.add('right'); answer(ok); });
     const T=it.type; let body='', audio=null;
     if(T==='tap'){ body=`<p class="note">👂 Listen and tap</p><div class="row"><button class="big c1" id="pl">🔊</button></div>${choices(optsFor(w),'img')}`; audio=()=>say(w.hz); }
-    else if(T==='read'){ body=`<p class="note">📖 Read it and tap the picture</p><div class="hzbig">${w.hz}</div>${choices(optsFor(w),'img')}`; }
+    else if(T==='read'){ body=`<p class="note">📖 Read it and tap the picture (bonus: a miss costs no ❤️)</p><div class="hzbig">${w.hz}</div>${choices(optsFor(w),'img')}`; }
     else if(T==='mean'){ body=`<p class="note">👂 What does it mean?</p><div class="row"><button class="big c1" id="pl">🔊</button></div>${choices(optsFor(w),'en','wide')}`; audio=()=>say(w.hz); }
     else if(T==='reply'){ body=`${ctxHTML(w)}<p class="note">🙋 Pick your reply</p><div class="row"><button class="big c1" id="pl">🔊</button></div>${choices(optsFor(w,2),'hz','wide')}`; audio=()=>playItem(w,false); }
     else if(T==='build'){ const tp=tilePy(w), order=shuffle(w.tiles.map((t,k)=>k));
@@ -344,7 +347,7 @@ function challenge(L, mic){ stopGame(); const g=gameId, items=chItems(L,mic), st
     timer(CH_T[T]); if(audio && !(IOS && T==='say')) audio(); }
   next(); }
 function chEnd(L, mic, st, n){ stopGame(); const pct=Math.round(100*st.right/n), pass=st.lives>0 && pct>=80, pr=P(), b=pr.boss[L]=pr.boss[L]||{};
-  b.best=Math.max(b.best||0, st.score); const first=pass && !pr.passed[L]; if(pass) pr.passed[L]=true; save(); header();
+  b.best=Math.max(b.best||0, st.score); const first=pass && !pr.passed[L]; if(pass) pr.passed[L]=true; if(first) award(true,'Level '+L+' passed'); save(); header();
   const miss=[...new Map(st.missed.map(w=>[w.id,w])).values()];
   app.innerHTML=`<div class="card"><div class="pic">${pass?'🏆':'💪'}</div><h2>${pass?`Level ${L} Challenge passed!`:st.lives<=0?'Out of lives':'So close! You need 80%'}</h2>
    <div class="score">✔ ${st.right}/${n} (${pct}%) · ⭐ ${st.score} · best 🔥${st.best}</div>

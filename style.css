@@ -51,3 +51,19 @@ button:disabled{opacity:.45}
 .tiles,.ans{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin:10px 0}.ans{min-height:84px;border:3px dashed #ddd;border-radius:18px;padding:8px;align-items:center}
 .tile{background:#fff;font-size:30px;padding:6px 14px;min-height:64px}.tile small{display:block;font-size:14px;color:#2a9d8f}.tile.on{background:#fff3c4}
 .hzbig{font-size:72px;font-weight:700;margin:10px}.miss{text-align:left;max-width:520px;margin:auto;font-size:20px}.miss .t0,.miss b{margin:0 2px}
+.pet{display:flex;align-items:center;gap:14px;justify-content:center;background:#fff;border-radius:24px;padding:10px 16px;margin:10px auto;max-width:560px;box-shadow:0 4px 12px rgba(0,0,0,.08)}
+.petimg{position:relative;line-height:1}.petimg .acc{position:absolute;right:-.35em;bottom:-.1em;font-size:.45em}.petimg.zz{filter:grayscale(.5);opacity:.75}
+.bubble{background:#fff3c4;border-radius:16px;padding:8px 12px;font-size:19px}
+.tip{background:#e9f7f5;border-radius:12px;padding:6px 10px;margin:8px auto;font-size:18px;max-width:520px}
+.cq{font-size:110px}.choice.hzc{font-size:56px;min-height:110px}.choice .opt{font-size:16px;color:#555}
+.cgrid{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}.cw{background:#fff;font-size:28px;min-height:56px;padding:4px 10px}.cw small{display:block;font-size:12px;color:#f4a300}
+.hzw{font-size:40px;letter-spacing:6px}.hzw .on{color:#e63946;border-bottom:4px solid #e63946}.hzw .dn{color:#2a9d8f}
+.hwbox{margin:8px auto;border:2px solid #f0c9c9;border-radius:12px;background:linear-gradient(#0000 calc(50% - 1px),#f6dcdc 50%,#0000 calc(50% + 1px)),linear-gradient(90deg,#0000 calc(50% - 1px),#f6dcdc 50%,#0000 calc(50% + 1px));touch-action:none}
+.sgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(70px,1fr));gap:10px;margin:12px 0}
+.stk{aspect-ratio:1;display:flex;align-items:center;justify-content:center;font-size:42px;background:#fff;border-radius:16px;box-shadow:0 2px 6px rgba(0,0,0,.12)}
+.stk.empty{background:none;border:3px dashed #ddd;box-shadow:none}.stk.gold,.toast.gold{background:radial-gradient(#fff6c2,#f4c430)}
+.fx{position:fixed;inset:0;pointer-events:none;z-index:50;overflow:hidden}.fx i{position:absolute;top:-20px;width:10px;height:16px;border-radius:3px;animation:fall 2s ease-in forwards}
+@keyframes fall{to{transform:translateY(105vh) rotate(720deg)}}
+.toast{position:absolute;left:50%;top:30%;transform:translateX(-50%);background:#fff;border-radius:24px;padding:14px 28px;font-size:24px;font-weight:700;text-align:center;box-shadow:0 8px 30px rgba(0,0,0,.25);animation:pop .4s}
+.toast span{display:block;font-size:80px}.toast small{display:block;font-size:15px;color:#666;font-weight:400}
+@keyframes pop{from{transform:translateX(-50%) scale(.3)}}

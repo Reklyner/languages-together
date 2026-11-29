@@ -18,8 +18,37 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); 
     await p.goto(URL, { waitUntil: 'networkidle0' });
     const home = async (from) => { await p.click('#homeBtn'); await sleep(300); ok(!!(await p.$('#mLearn')), `${name}: Home works from ${from}`); };
     const ev = f => p.evaluate(f);
-    ok(await p.$eval('footer', e => e.textContent.trim()) === 'v 15', `${name}: footer v 15`);
+    ok(await p.$eval('footer', e => e.textContent.trim()) === 'v 16', `${name}: footer v 16`);
     ok(await ev(() => App.S.prog.p1_zh.w['猫'].say.box === 3), `${name}: existing L1 progress kept`);
+    ok(await ev(() => !!App.S.prog.p1_zh.pet && Array.isArray(App.S.prog.p1_zh.stk)), `${name}: old progress gets pet + sticker defaults`);
+    // v16 panda: egg at low stars
+    ok((await p.$eval('#pet', e => e.textContent)).includes('🥚'), `${name}: panda starts as egg`);
+    // v16 Characters: 猫 (3 say stars) unlocked, 0-star words locked
+    ok(await ev(() => charOpen(WORDS.find(w => w.id === '猫')) && !charOpen(WORDS.find(w => w.id === '狗'))), `${name}: character unlocks at 2+ stars only`);
+    ok((await p.$eval('#mChars', e => e.textContent)).includes('1 unlocked'), `${name}: Home shows Characters count`);
+    await p.click('#mChars'); await sleep(300);
+    ok((await p.$$('.cw')).length === 1, `${name}: Characters screen lists unlocked words`); await home('Characters');
+    await p.click('#mChars'); await sleep(200); await p.click('#cM'); await sleep(300);
+    ok(await p.$eval('.cq', e => e.textContent) === '猫' && (await p.$$('.choice')).length === 4, `${name}: Match shows character + 4 pictures`);
+    await p.click('.choice[data-id="猫"]'); await sleep(300);
+    ok(await ev(() => App.S.prog.p1_zh.w['猫'].read.box === 1) && !!(await p.$('.choice.right')), `${name}: Match correct -> read star`); await home('Match');
+    await p.click('#mChars'); await sleep(200); await p.click('#cP'); await sleep(300);
+    const hzs = await p.$$eval('.choice.hzc', bs => bs.map(b => b.textContent));
+    ok(hzs.length === 4 && hzs.includes('猫') && new Set(hzs).size === 4, `${name}: Pick shows 4 characters (${hzs.join(' ')})`);
+    await p.click('.choice[data-id="猫"]'); await sleep(300);
+    ok(await ev(() => App.S.prog.p1_zh.w['猫'].read.box === 2), `${name}: Pick correct -> read star`);
+    ok(await ev(() => lookAlikes(WORDS.find(w => w.id === '妈妈')).some(x => /[女她好姐妹奶]/.test(x.plain))), `${name}: look-alikes share components (妈妈 -> ${await ev(() => lookAlikes(WORDS.find(w => w.id === '妈妈')).map(x => x.plain).join(' '))})`);
+    await home('Pick');
+    await p.click('#mChars'); await sleep(200); await p.click('#cT');
+    let hw = false; for (let t = 0; t < 40 && !hw; t++) { await sleep(250); hw = await ev(() => !!window.HanziWriter && !!document.querySelector('#hw svg')); }
+    if (!hw) { await ev(() => { window.HanziWriter = { create: () => ({ quiz() {}, cancelQuiz() {}, animateCharacter() {} }) }; }); console.log('     (Hanzi Writer CDN unreachable: mocked)'); }
+    ok(hw || await ev(() => !!window.HanziWriter), `${name}: Hanzi Writer loads for Trace${hw ? ' (CDN, svg drawn)' : ' (mock)'}`); await home('Trace');
+    // stickers: 10 answers -> 1 sticker + confetti
+    const s0 = await ev(() => App.S.prog.p1_zh.stk.length);
+    await ev(() => { for (let i = 0; i < 10; i++) mark('狗', 'hear', true); });
+    ok(await ev(() => App.S.prog.p1_zh.stk.length) === s0 + 1 && !!(await p.$('.fx')), `${name}: sticker + confetti after 10 answers`);
+    ok(await ev(() => App.S.prog.p1_zh.pet.last === dayNo() && App.S.prog.p1_zh.pet.streak >= 1), `${name}: panda fed today`);
+    await sleep(2700); await home('stickers');
     ok(await ev(() => WORDS.length) > 500, `${name}: items loaded (${await ev(() => WORDS.length)})`);
     // Learn / Practice / Listen & tap / Play Together / Level on L1
     for (const [btn, label] of [['#mLearn', 'Learn'], ['#mPrac', 'Practice'], ['#mHear', 'Listen & tap'], ['#mPlay', 'Play Together']]) {
@@ -61,6 +90,7 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); 
     const res = await p.$eval('.card', e => e.textContent);
     ok(res.includes('passed'), `${name}: challenge finished and passed (${res.match(/✔ \d+\/20 \(\d+%\)/)})`);
     ok(await ev(() => App.S.prog.p1_zh.passed[2] === true), `${name}: Level 2 marked complete`);
+    ok(await ev(() => App.S.prog.p1_zh.stk.some(x => x.g && x.w === 'Level 2 passed')), `${name}: gold sticker for level passed`);
     ok(built > 0 || !types.includes('build'), `${name}: sentence tiles built correctly x${built}`);
     // a missed item lost stars
     ok(await ev(() => Object.values(App.S.prog.p1_zh.w).some(w => (w.hear || {}).box === 1)), `${name}: missed item stars reduced`);
@@ -69,6 +99,15 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); 
     await ev(() => { const w = WORDS.find(x => x.id === '我会说一点儿汉语'); window.__ch = null; });
     ok(await ev(() => { const w = WORDS.find(x => x.id === '我会说一点儿汉语'); return tilePy(w).join('|') === 'wǒ|huì|shuō|yì diǎnr|Hàn yǔ'; }), `${name}: tile pinyin aligned (erhua)`);
     await p.click('#mLvl'); await sleep(300); await p.click('#ch'); await sleep(200); await home('Challenge start');
+    ok((await p.$eval('#pet', e => e.textContent)).includes('🐼'), `${name}: panda grew from egg (stage ${await ev(() => petStage())})`);
+    await ev(() => { const pt = App.S.prog.p1_zh.pet; pt.last = dayNo() - 1; pt.streak = 6; feed(); App.save(); });
+    ok(await ev(() => App.S.prog.p1_zh.stk.some(x => x.g && x.w === '7-day streak')), `${name}: gold sticker for 7-day streak`);
+    await ev(() => { App.S.prog.p1_zh.pet.last = dayNo() - 3; App.save(); App.home(); });
+    ok(!!(await p.$('.petimg.zz')) && (await p.$eval('#pet', e => e.textContent)).includes('missed you'), `${name}: panda sleepy (not gone) after missed days`);
+    await sleep(2700); await p.click('#mStk'); await sleep(300);
+    const nst = await ev(() => App.S.prog.p1_zh.stk.length);
+    ok((await p.$$('.stk:not(.empty)')).length === nst && (await p.$$('.stk.empty')).length > 0 && (await p.$$('.stk.gold')).length >= 2, `${name}: Sticker Book grid (${nst} stickers + empty slots)`);
+    await home('Sticker Book');
     await p.click('#mLang'); await sleep(200); await p.click('.lang[data-l="ko"]'); await sleep(300);
     await p.click('#mLvl'); await sleep(300); ok(!!(await p.$('#ch')), `${name}: Korean Level screen uses the same Challenge`); await home('Korean Level');
     await p.screenshot({ path: `/tmp/pt/e2e-${name}.png` });
