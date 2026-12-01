@@ -7,6 +7,7 @@ function setLang(c){ LANG=LANGS[c]||LANGS.zh; THEMES=LANG.themes; DIG=LANG.digit
   WORDS=THEMES.flatMap(t=>t.words.map(e=>mkItem(t,e)));
   LEVELS=[...new Set(THEMES.map(t=>t.level||1))]; NUMS={}; DIG.forEach((d,i)=>{ if(i) NUMS[d]=''+i; }); CH2PY={};
   if(LANG.tones) WORDS.forEach(w=>[w,...(w.ctx||[])].forEach(x=>{ const a=align(x.plain,x.py); if(a) [...x.plain].forEach((c,k)=>{ if(a[k]) CH2PY[c]=CH2PY[c]||STRIP(a[k]); }); }));
+  if(LANG.tones) Object.entries({ta:'它塔踏塌榻沓',ni:'妳'}).forEach(([py,cs])=>[...cs].forEach(c=>{ CH2PY[c]=CH2PY[c]||py; })); // common recognizer homophones
   pickVoice(); document.documentElement.lang='en'; }
 // Items: vocab words keep id = hz (unchanged progress keys). Phrases (kind 'phr') and dialogues (kind 'dlg') are written with
 // spaces between words (= sentence tiles) and punctuation as separate tokens; a dialogue is lines whose LAST line is the user's reply.
