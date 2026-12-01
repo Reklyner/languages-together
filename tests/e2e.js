@@ -18,7 +18,7 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); 
     await p.goto(URL, { waitUntil: 'networkidle0' });
     const home = async (from) => { await p.click('#homeBtn'); await sleep(300); ok(!!(await p.$('#mLearn')), `${name}: Home works from ${from}`); };
     const ev = f => p.evaluate(f);
-    ok(await p.$eval('footer', e => e.textContent.trim()) === 'v 18', `${name}: footer v 18`);
+    ok(await p.$eval('footer', e => e.textContent.trim()) === 'v 19', `${name}: footer v 19`);
     ok(await ev(() => App.S.prog.p1_zh.w['猫'].say.box === 3), `${name}: existing L1 progress kept`);
     ok(await ev(() => !!App.S.prog.p1_zh.pet && Array.isArray(App.S.prog.p1_zh.stk)), `${name}: old progress gets pet + sticker defaults`);
     // v16 panda: egg at low stars
@@ -53,6 +53,47 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); 
     // Learn / Practice / Listen & tap / Play Together / Level on L1
     for (const [btn, label] of [['#mLearn', 'Learn'], ['#mPrac', 'Practice'], ['#mHear', 'Listen & tap'], ['#mPlay', 'Play Together']]) {
       await p.click(btn); await sleep(200); await p.click('.theme[data-id="num"]'); await sleep(400); await home(label); }
+    // v19 auto-advance: correct say goes to the next word; a miss stays; Pause stops the flow; arrows still work
+    await p.click('#mLearn'); await sleep(200); await p.click('.theme[data-id="num"]'); await sleep(400);
+    ok(!!(await p.$('#mic')) && !!(await p.$('#flowBtn')) && !!(await p.$('#next')), `${name}: Learn has Say it, Pause, and arrows`);
+    const hz0 = await ev(() => window.drill.hz);
+    await ev(() => window.drill.answer(true));
+    await sleep(1300);
+    const hz1 = await ev(() => window.drill && window.drill.hz);
+    ok(hz1 && hz1 !== hz0, `${name}: Learn auto-advances after correct (${hz0} → ${hz1})`);
+    await ev(() => window.drill.answer(false));
+    await sleep(500);
+    ok(await p.evaluate(h => window.drill.hz === h, hz1), `${name}: Learn stays on the same word after a miss`);
+    await ev(() => window.drill.answer(true));
+    await p.click('#flowBtn'); await sleep(200);
+    ok((await p.$eval('#flowBtn', e => e.textContent)).includes('Continue'), `${name}: Pause becomes Continue`);
+    await sleep(1300);
+    ok(await p.evaluate(h => window.drill.hz === h, hz1), `${name}: Pause stops Learn auto-advance`);
+    const nLearn = await ev(() => window.drill.n);
+    await p.click('#next'); await sleep(300);
+    ok(await p.evaluate((n,h) => window.drill.n !== n || window.drill.hz !== h, nLearn, hz1), `${name}: Learn arrow still works after pause`);
+    await home('Learn auto-advance');
+    await p.click('#mPrac'); await sleep(200); await p.click('.theme[data-id="num"]'); await sleep(400);
+    ok(!!(await p.$('#mic')) && !!(await p.$('#skip')) && !!(await p.$('#flowBtn')), `${name}: Practice has Say it, skip, and Pause`);
+    const pid = await ev(() => window.drill.id), pn = await ev(() => window.drill.n);
+    await ev(() => window.drill.answer(false));
+    await sleep(500);
+    ok(await p.evaluate((id,n) => window.drill.id === id && window.drill.n === n, pid, pn), `${name}: Practice stays on a miss`);
+    await ev(() => window.drill.answer(true));
+    await sleep(1300);
+    ok(await p.evaluate(n => window.drill.n > n, pn), `${name}: Practice auto-advances after correct`);
+    await home('Practice auto-advance');
+    await p.click('#mHear'); await sleep(200); await p.click('.theme[data-id="num"]'); await sleep(400);
+    ok(!!(await p.$('#flowBtn')), `${name}: Listen & tap has Pause`);
+    const hid = await ev(() => window.drill.id), hn = await ev(() => window.drill.n);
+    await p.click('.choice[data-id="'+hid+'"]');
+    await sleep(300);
+    await p.click('#flowBtn'); await sleep(200);
+    await sleep(1500);
+    ok(await p.evaluate((id,n) => window.drill.id === id && window.drill.n === n, hid, hn), `${name}: Pause stops Listen & tap auto-advance`);
+    await p.click('#flowBtn'); await sleep(1500);
+    ok(await p.evaluate(n => window.drill.n > n, hn), `${name}: Continue resumes Listen & tap`);
+    await home('Listen & tap auto-advance');
     await p.click('#mLvl'); await sleep(300);
     ok(await p.$eval('#ch', e => e.disabled), `${name}: L1 challenge locked before 80%`);
     await p.click('#rain'); await sleep(500); ok(!!(await p.$('#sky')), `${name}: Number Rain still available`); await home('Number Rain');

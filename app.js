@@ -69,9 +69,20 @@ function ding(good){ if(typeof recState!=='undefined' && recState!=='idle') retu
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 // Speech recognition, tuned for iPad/iPhone Safari:
 // - fresh recognizer per attempt (reusing one after onend is flaky on iOS)
-// - continuous + interim results; we stop it ourselves on a match, a final result, or silence
 // - if it ends within 1.5s with nothing heard (permission warm-up / busy audio session), auto-restart up to 2 times
+// Hands-free drills on iOS try to keep one recognizer alive between words so Safari is less likely to re-show
+// the "microphone in use" bar. We skip the ding/auto-speak in that mode (they steal the audio session).
+// getUserMedia-held streams often block webkitSpeechRecognition on iOS, so we do not use that workaround.
 let rec = null, recState = 'idle', lastTap = 0, cur = null, t0 = 0;
+let flow = {on:false, pause:false, timer:0, retry:0, gen:0};
+function stopFlow(){ flow.gen++; flow.on=false; flow.pause=false; flow.retry=0; clearTimeout(flow.timer); flow.timer=0; if(cur) cur.finish(null,'left'); }
+function pauseFlow(){ flow.pause=true; clearTimeout(flow.timer); if(cur) cur.finish(null,'left');
+  const mic=$('#mic'); if(mic){ mic.classList.remove('listening'); mic.innerHTML='🎤 Say it'; }
+  const m=$('#msg'); if(m) m.innerHTML='<span class="no">Paused</span><div class="en">Tap 🎤 or ▶️ to go again</div>';
+  const b=$('#flowBtn'); if(b) b.textContent='▶️ Continue'; }
+const flowBtn = () => `<button class="big c2" id="flowBtn">${flow.pause?'▶️ Continue':'⏸ Pause'}</button>`;
+function wireFlow(resume){ const b=$('#flowBtn'); if(!b) return;
+  b.onclick=()=>{ if(flow.on && !flow.pause) pauseFlow(); else { flow.on=true; flow.pause=false; flow.retry=0; b.textContent='⏸ Pause'; resume(); } }; }
 const status = t => { const s=document.getElementById('srstat'); if(!s) return;
   const line = ((Date.now()-t0)/1000).toFixed(1)+'s '+t; s.textContent = t==='tap' ? line : (s.textContent ? s.textContent+' → ' : '')+line; };
 // Diagnostics: log any abort/stop/cancel/speak that happens while the mic is active, with the caller.
@@ -81,21 +92,32 @@ if(SR){ ['abort','stop'].forEach(m => { const o = SR.prototype[m]; if(!o) return
   SR.prototype[m] = function(){ if(!allowStop && recState!=='idle') status(m+' called by '+caller()); return o.apply(this, arguments); }; }); }
 if('speechSynthesis' in window){ ['cancel','speak'].forEach(m => { const o = speechSynthesis[m].bind(speechSynthesis);
   speechSynthesis[m] = (...x) => { if(recState!=='idle') status('tts.'+m+' called by '+caller()); return o(...x); }; }); }
-function listen(w, done){
-  const match = a => matchHeard(w, a, {LANG, CH2PY, NUMS, heardNum});
+function listen(w, done, stay){
+  let target=w, cb=done;
+  const match = a => matchHeard(target, a, {LANG, CH2PY, NUMS, heardNum});
   let finished=false, restarts=0, startedAt=0, heardAny=false, last=[], silence, settle;
   const c = cur = {};
-  const finish = (ok, heard) => { if(finished || cur!==c) return; finished=true; clearTimeout(silence); clearTimeout(settle);
-    cur=null; recState='idle'; const r=rec; rec=null; if(r){ r.onend=r.onresult=r.onerror=null; allowStop=true; try{r.abort();}catch(e){} allowStop=false; } done(ok, heard, last.slice()); };
-  c.finish = finish;
-  const judge = () => last.length ? finish(last.some(match), last[0]) : finish(null,'no-speech');
+  const abortRec = () => { const r=rec; rec=null; recState='idle'; cur=null;
+    if(r){ r.onend=r.onresult=r.onerror=null; allowStop=true; try{r.abort();}catch(e){} allowStop=false; } };
+  const finish = (ok, heard) => { if(cur!==c) return;
+    if(heard==='left' || heard==='test'){ finished=true; clearTimeout(silence); clearTimeout(settle); abortRec(); return; }
+    if(finished) return; finished=true; clearTimeout(silence); clearTimeout(settle);
+    // Keep the iOS recognizer running between words in a hands-free drill (avoids a new permission banner).
+    if(stay && rec && ok===true){ recState='holding'; cb(true, heard, last.slice()); return; }
+    if(stay && rec && ok===false){ recState='listening'; finished=false; last=[]; heardAny=false; armSilence(8000); cb(false, heard, last.slice()); return; }
+    abortRec(); cb(ok, heard, last.slice()); };
+  c.finish = finish; c.stay = !!stay;
+  c.retarget = (nw, ndone) => { if(cur!==c) return false; target=nw; cb=ndone; finished=false; last=[]; heardAny=false; recState='listening'; armSilence(8000); return true; };
+  const judge = () => {
+    if(stay && flow.on && !flow.pause && !last.length){ status('still listening'); heardAny=false; armSilence(8000); return; }
+    last.length ? finish(last.some(match), last[0]) : finish(null,'no-speech'); };
   const armSilence = ms => { clearTimeout(silence); silence=setTimeout(()=>{ status('timeout'); judge(); }, ms); };
   function start(){
-    const r = rec = new SR(); r.lang=LANG.locale; r.maxAlternatives=5; r.continuous=false; r.interimResults = restarts<2;
-    r.onstart = () => { status('start'); recState='listening'; startedAt=Date.now(); };
+    const r = rec = new SR(); r.lang=LANG.locale; r.maxAlternatives=5; r.continuous=!!stay; r.interimResults = stay || restarts<2;
+    r.onstart = () => { status('start'); if(recState!=='holding') recState='listening'; startedAt=Date.now(); };
     r.onaudiostart = () => status('audio');
     r.onspeechstart = () => { status('speech'); heardAny=true; armSilence(5000); };
-    r.onresult = e => { heardAny=true; let fin=false; last=[];
+    r.onresult = e => { if(recState==='holding') return; heardAny=true; let fin=false; last=[];
       for(let k=e.resultIndex;k<e.results.length;k++){ const res=e.results[k]; if(res.isFinal) fin=true;
         for(const x of res) last.push(x.transcript.replace(/[\s。，！？、.,!?]/g,'')); }
       status((fin?'final: ':'heard: ')+(last[0]||''));
@@ -104,19 +126,27 @@ function listen(w, done){
       clearTimeout(settle); settle=setTimeout(()=>{ status('settled'); judge(); }, 1500); };   // iOS rarely marks final
     r.onerror = e => { status('error: '+e.error);
       if(e.error==='not-allowed'||e.error==='service-not-allowed') finish(null, e.error); };   // others: let onend decide
-    r.onend = () => { status('end'); if(finished || cur!==c || rec!==r) return;
+    r.onend = () => { status('end'); if(cur!==c || rec!==r) return;
+      if(stay && flow.on && !flow.pause){
+        const quick = !startedAt || Date.now()-startedAt < 1500;
+        if(!heardAny && quick && IOS && !finished) return finish(null,'cutoff');
+        setTimeout(()=>{ if(rec!==r || !flow.on || flow.pause) return;
+          try{ r.start(); status('keep'); if(recState!=='holding') recState='listening'; }
+          catch(e){ status('keep failed: '+(e.name||e.message)); if(!finished) finish(null,'start-failed'); } }, 80);
+        return; }
+      if(finished) return;
       const quick = !startedAt || Date.now()-startedAt < 1500;
       if(!heardAny && quick && IOS){ return finish(null,'cutoff'); }
       if(!heardAny && quick && restarts<2){ restarts++; status('restart '+restarts); startedAt=0; setTimeout(()=>{ if(cur===c) start(); }, 250); return; }
       judge(); };
-    status('start() called (cont=off, interim='+(r.interimResults?'on':'off')+')');
+    status('start() called (cont='+(stay?'on':'off')+', interim='+(r.interimResults?'on':'off')+')');
     try { r.start(); } catch(e){ status('start failed: '+(e.name||e.message)); finish(null,'start-failed'); }
   }
   recState='starting';
   // Never speak while listening. Cancel any speech, then start synchronously inside the tap (iOS gesture rule);
   // if the audio session was still busy, the quick-end auto-restart covers it.
   const busy = releaseAudio(); if(busy) status('audio released, wait 300ms');
-  armSilence(7000);
+  armSilence(stay?8000:7000);
   if(busy) setTimeout(()=>{ if(cur===c) start(); }, 300); else start();
 }
 
@@ -143,7 +173,7 @@ function withReview(ws){ const L=curLevel(), old=WORDS.filter(w=>(w.level||1)<L 
 
 // ---- screens ----
 function header(){ const p=S.profiles[S.cur]; if(!p){ $('#who').textContent=''; return; } $('#who').textContent = LANG.flag+' '+p.av+' ⭐'+stars(); $('#who').title=EXPLAIN; }
-function home(){ if(cur) cur.finish(null,'left'); stopGame(); sessN=0; if(!window.signedIn) return window.showSignIn && window.showSignIn(); if(!S.profiles.length) return addPlayer(true);
+function home(){ stopFlow(); stopGame(); sessN=0; if(!window.signedIn) return window.showSignIn && window.showSignIn(); if(!S.profiles.length) return addPlayer(true);
   const pr=S.profiles[S.cur]; if(!pr.lang) return langPick(); setLang(pr.lang); header();
   app.innerHTML = `<div class="row">${S.profiles.map((p,i)=>`<button class="prof ${i==S.cur?'on':''}" data-i="${i}">
     <span class="av">${p.av}</span><input value="${p.name}" data-i="${i}" aria-label="name"><span class="del" data-i="${i}">✖</span></button>`).join('')}
@@ -176,7 +206,7 @@ function addPlayer(first){ let av=AVS[8];
   if($('#cx')) $('#cx').onclick=home;
   $('#ok').onclick=()=>{ const n=$('#nm').value.trim(); if(!n) return $('#nm').focus();
     const id=newId(); S.profiles.push({name:n,av,id}); S.cur=S.profiles.length-1; fixProg(); save(); home(); }; }
-function themes(next){ header(); const L=curLevel();
+function themes(next){ stopFlow(); header(); const L=curLevel();
   const lk = t => t.kind && !vocabReady(t.level||1);
   app.innerHTML = `<div class="msg" id="msg"></div>${LEVELS.filter(l=>l<=L).reverse().map(l=>`<h3 class="lvh">Level ${l}</h3><div class="grid">${THEMES.filter(t=>(t.level||1)===l).map(t=>`<button class="theme ${lk(t)?'locked':''}" style="background:${t.color}" data-id="${t.id}" data-lk="${lk(t)?1:''}">
    <span>${lk(t)?'🔒':t.icon}</span>${t.name}<small class="pct">${lk(t)?'Learn the words first':topicPct(t)+'%'}</small></button>`).join('')}</div>`).join('')}
@@ -190,34 +220,64 @@ const ctxHTML = w => (w.ctx||[]).length ? `<div class="dlg">${w.ctx.map((l,i)=>`
 async function playItem(w, withReply=true){ const g=gameId; for(const l of (w.ctx||[])){ if(g!==gameId) return; await sayAsync(l.hz); await wait(250); } if(withReply && g===gameId) say(w.hz); }
 const starTxt = (id,d) => '★'.repeat(star(id,d))+'☆'.repeat(3-star(id,d));
 
-// mic button helper (shared by Learn and Practice); onRes(ok) with ok=true/false/null
-function micBtn(w, onRes){ const mic=$('#mic'), msg=$('#msg');
-  mic.onclick=()=>{
-    if(!SR){ msg.innerHTML=`<button class="big c5" id="ok">🙋 I said it (self-check)</button>`; $('#ok').onclick=()=>onRes(true,''); return; }
-    const now=Date.now(); if(now-lastTap<800 || recState!=='idle') return; lastTap=now;
-    mic.classList.add('listening'); mic.innerHTML='🎤 Listening…'; msg.textContent=''; t0=Date.now(); status('tap');
-    const reset=()=>{ mic.classList.remove('listening'); mic.innerHTML='🎤 Say it'; };
-    try { listen(w,(ok,heard)=>{ reset();
-      if(ok){ msg.innerHTML=`<span class="ok">✔</span>`; ding(true); onRes(true); }
-      else if(ok===false){ msg.innerHTML=`<span class="no">Try again</span><div class="en">heard: ${heard}</div>`; ding(false); setTimeout(()=>say(w.hz,true),400); onRes(false); }
-      else msg.innerHTML = heard==='not-allowed'||heard==='service-not-allowed'
+// mic button helper (Learn, Practice, Challenge). kind 'flow' enables hands-free keep-alive on iOS.
+function sayDone(w, onRes, how){ const mic=$('#mic'), msg=$('#msg');
+  return (ok, heard) => {
+    if(heard==='left'||heard==='test') return;
+    const keeping=cur&&cur.stay&&rec;
+    if(!keeping && mic){ mic.classList.remove('listening'); mic.innerHTML='🎤 Say it'; }
+    if(ok){ if(msg) msg.innerHTML=`<span class="ok">✔</span>`; if(!(IOS&&keeping)) ding(true); onRes(true); }
+    else if(ok===false){ if(msg) msg.innerHTML=`<span class="no">Try again</span><div class="en">heard: ${heard}</div>`; if(!(IOS&&keeping)){ ding(false); setTimeout(()=>say(w.hz,true),400); } onRes(false); }
+    else {
+      if(how==='auto' && (heard==='cutoff'||heard==='start-failed'||heard==='no-speech')){
+        if(msg) msg.innerHTML=`<button class="big c4" id="cont">🎤 Tap to continue</button>`;
+        if($('#cont')) $('#cont').onclick=()=>startSay(w,onRes,'tap');
+      } else if(msg) msg.innerHTML = heard==='not-allowed'||heard==='service-not-allowed'
         ? `<span class="no">Microphone blocked: allow it in Settings › Safari › Microphone</span>`
         : heard==='cutoff' ? `<span class="no">Mic was cut off: check Siri is on, then tap again</span>`
-        : `<span class="no">Didn't hear you, tap 🎤 to try again</span>`; }); }
-    catch(e){ recState='idle'; cur=null; reset(); status('start failed: '+(e.name||e.message)); msg.innerHTML=`<span class="no">Didn't hear you, tap 🎤 to try again</span>`; } }; }
+        : `<span class="no">Didn't hear you, tap 🎤 to try again</span>`;
+      onRes(null);
+    }
+  }; }
+function startSay(w, onRes, how){
+  const mic=$('#mic'), msg=$('#msg'); if(!mic) return;
+  if(!SR){ if(how==='auto') return; if(msg) msg.innerHTML=`<button class="big c5" id="ok">🙋 I said it (self-check)</button>`; if($('#ok')) $('#ok').onclick=()=>{ flow.on=true; onRes(true); }; return; }
+  if(how==='auto' && cur && cur.retarget){ mic.classList.add('listening'); mic.innerHTML='🎤 Listening…'; if(msg) msg.textContent=''; cur.retarget(w, sayDone(w,onRes,how)); return; }
+  if(recState!=='idle'){ if(how!=='auto' && flow.on) pauseFlow(); return; }
+  if(how!=='auto'){ const now=Date.now(); if(now-lastTap<800) return; lastTap=now; }
+  if(how!=='challenge'){ flow.on=true; flow.pause=false; const b=$('#flowBtn'); if(b) b.textContent='⏸ Pause'; }
+  mic.classList.add('listening'); mic.innerHTML='🎤 Listening…'; if(msg) msg.textContent=''; t0=Date.now(); status(how);
+  try { listen(w, sayDone(w,onRes,how), IOS && how!=='challenge'); }
+  catch(e){ recState='idle'; cur=null; mic.classList.remove('listening'); mic.innerHTML='🎤 Say it';
+    status('start failed: '+(e.name||e.message)); if(how==='auto') sayDone(w,onRes,how)(null,'start-failed');
+    else if(msg) msg.innerHTML=`<span class="no">Didn't hear you, tap 🎤 to try again</span>`; }
+}
+function micBtn(w, onRes, kind){ const mic=$('#mic'); if(!mic) return;
+  mic.onclick=()=>startSay(w, onRes, kind==='challenge'?'challenge':'tap');
+  window.drill={ id:w.id, hz:w.hz, n:(window.drill&&window.drill.n||0)+1, answer(ok){ if(cur) cur.finish(null,'test'); onRes(!!ok); }, pause:pauseFlow }; }
 
-function learn(tid, i=0){ if(cur) cur.finish(null,'left'); header(); const ws=wordsOf(tid), w=ws[(i+ws.length)%ws.length];
-  app.innerHTML = `<div class="card">${ctxHTML(w)}<div class="pic ${isSent(w)?'sm':''}" id="pic">${w.img}</div>${w.ctx?'<div class="note">🙋 You reply:</div>':''}<div class="py ${isSent(w)?'long':''}">${pyHTML(w.py)}</div>
+function later(fn, ms){ const t=flow.gen; clearTimeout(flow.timer); flow.timer=setTimeout(()=>{ if(flow.gen!==t || flow.pause) return; fn(); }, ms); }
+
+function learn(tid, i=0, auto=false){ if(cur && !(auto && cur.retarget)) cur.finish(null,'left'); header();
+  const ws=wordsOf(tid), idx=(i+ws.length)%ws.length, w=ws[idx];
+  app.innerHTML = `<div class="card" data-id="${w.id}">${ctxHTML(w)}<div class="pic ${isSent(w)?'sm':''}" id="pic">${w.img}</div>${w.ctx?'<div class="note">🙋 You reply:</div>':''}<div class="py ${isSent(w)?'long':''}">${pyHTML(w.py)}</div>
    <div class="hz">${w.hz}</div><div class="en">${w.en}</div>
    <div class="row"><button class="big c1" id="n">🔊</button><button class="big c5" id="s">🐢</button>
    <button class="big c4" id="mic">🎤 Say it</button></div><div class="msg" id="msg"></div><div id="srstat" class="srstat"></div>
-   <div class="row"><button class="big c2" id="prev">⬅️</button><button class="big c2" id="next">➡️</button></div></div>
+   <div class="row"><button class="big c2" id="prev">⬅️</button>${flowBtn()}<button class="big c2" id="next">➡️</button></div></div>
    ${LANG.tones?`<p class="legend"><b class="t1">ˉ1</b> <b class="t2">ˊ2</b> <b class="t3">ˇ3</b> <b class="t4">ˋ4</b> <b class="t0">· neutral</b></p>`:''}`;
-  const go = d => learn(tid, (i+d+ws.length)%ws.length);
+  const onRes = ok => {
+    if(ok){ flow.on=true; flow.pause=false; mark(w.id,'say',true); header(); flow.retry=0; later(()=>learn(tid, idx+1, !flow.pause), 1000); }
+    else if(ok===false){ if(flow.on && !flow.pause && flow.retry++<1) later(()=>startSay(w,onRes,'auto'), 800); }
+    else if(auto && flow.on && !flow.pause && flow.retry++<1) later(()=>startSay(w,onRes,'auto'), 400); };
+  micBtn(w, onRes); wireFlow(()=>startSay(w,onRes,'tap'));
+  const go = d => { flow.gen++; clearTimeout(flow.timer); flow.retry=0;
+    if(cur && !(flow.on && !flow.pause && cur.retarget)) cur.finish(null,'left');
+    learn(tid, idx+d, flow.on && !flow.pause); };
   $('#n').onclick=$('#pic').onclick=()=>w.ctx?playItem(w):say(w.hz); $('#s').onclick=()=>say(w.hz,true);
   $('#prev').onclick=()=>go(-1); $('#next').onclick=()=>go(1);
-  micBtn(w, ok=>{ if(ok){ mark(w.id,'say',true); header(); } });
-  if(!IOS) w.ctx?playItem(w):say(w.hz); }
+  if(auto && flow.on && !flow.pause) startSay(w, onRes, 'auto');
+  if(!IOS && !auto) w.ctx?playItem(w):say(w.hz); }
 
 function pickQ(ws, d){ const now=Date.now();
   const due = ws.filter(w=>rec0(w.id,d).due<=now), pool = due.length ? due : ws.slice();
@@ -227,32 +287,40 @@ function pickQ(ws, d){ const now=Date.now();
 const optsFor = (w, n=3) => shuffle([w,...shuffle(WORDS.filter(x=>x.id!==w.id && (isSent(w)?x.en!==w.en:x.img!==w.img) && x.py!==w.py && x.theme===w.theme)).slice(0,n)]);
 // choice face: picture for words, English meaning for phrases, the reply (characters + pinyin) for dialogues
 const face = (o, mode) => mode==='hz' || o.ctx ? `<span class="opt">${o.hz}<br>${pyTxt(o.py)}</span>` : isSent(o) || mode==='en' ? `<span class="opt">${o.en}</span>` : o.img;
-// Listen & tap: hear the word, tap the picture ('hear' stars)
+// Listen & tap: hear the word, tap the picture ('hear' stars). Correct (and misses, after a peek) auto-advance; Pause stops that.
 function quiz(ws, onAnswer, extra=''){ const {w,opts}=pickQ(ws,'hear');
-  app.innerHTML = `${extra}<div class="row"><button class="big c1" id="n">🔊</button><button class="big c5" id="s">🐢</button></div>
+  app.innerHTML = `${extra}<div class="row"><button class="big c1" id="n">🔊</button><button class="big c5" id="s">🐢</button>${flowBtn()}</div>
    ${w.ctx?ctxHTML(w)+'<p class="note">🙋 Pick your reply:</p>':isSent(w)?'<p class="note">What does it mean?</p>':''}
    <div class="grid ${isSent(w)?'wide':''}">${opts.map(o=>`<button class="choice" data-id="${o.id}">${face(o)}</button>`).join('')}</div>
    <div class="msg" id="msg"></div><p class="note">👂 ${starTxt(w.id,'hear')}</p>`;
   const play=()=>w.ctx?playItem(w,false):say(w.hz);
   $('#n').onclick=play; $('#s').onclick=()=>say(w.ctx?w.ctx[w.ctx.length-1].hz:w.hz,true); play();
-  let done=false;
-  app.querySelectorAll('.choice').forEach(b=>b.onclick=()=>{ if(done) return; done=true; const ok=b.dataset.id===w.id;
+  let done=false, answered=null;
+  window.drill={ id:w.id, hz:w.hz, n:(window.drill&&window.drill.n||0)+1, pause:pauseFlow, answer(){} };
+  wireFlow(()=>{ if(done) onAnswer(w, answered); });
+  app.querySelectorAll('.choice').forEach(b=>b.onclick=()=>{ if(done) return; done=true; const ok=b.dataset.id===w.id; answered=ok;
     b.classList.add(ok?'right':'wrong'); app.querySelector(`[data-id="${w.id}"]`).classList.add('right');
     $('#msg').innerHTML = (ok?'🎉 ':'💪 ')+`${w.hz} ${pyHTML(w.py)}`; ding(ok); if(!ok) setTimeout(()=>say(w.hz),300);
-    setTimeout(()=>onAnswer(w,ok), ok?1200:2200); }); }
-function hearTap(tid){ header(); quiz(withReview(wordsOf(tid)), (w,ok)=>{ mark(w.id,'hear',ok); hearTap(tid); }); }
+    later(()=>onAnswer(w,ok), ok?1200:2200); }); }
+function hearTap(tid){ flow.on=true; header(); quiz(withReview(wordsOf(tid)), (w,ok)=>{ mark(w.id,'hear',ok); if(!flow.pause) hearTap(tid); }); }
 // Practice (say): see the picture, say the word ('say' stars)
-function practice(tid){ if(cur) cur.finish(null,'left'); header(); const {w}=pickQ(withReview(wordsOf(tid)),'say'); let done=false;
-  const next=ok=>{ if(done) return; done=true; mark(w.id,'say',ok); header(); setTimeout(()=>practice(tid), ok?1000:2000); };
-  app.innerHTML = `<div class="card">${ctxHTML(w)}${w.ctx?'<p class="note">🙋 Say your reply:</p>':''}<div class="pic ${isSent(w)?'sm':''}">${w.img}</div><div class="en">${w.en}</div><p class="note">🗣️ ${starTxt(w.id,'say')}</p>
-   <div class="row">${w.ctx?'<button class="big c1" id="pl">🔊</button>':''}<button class="big c4" id="mic">🎤 Say it</button><button class="big c5" id="show">👀 Show</button></div>
+function practice(tid, auto=false){ if(cur && !(auto && cur.retarget)) cur.finish(null,'left'); header(); const {w}=pickQ(withReview(wordsOf(tid)),'say');
+  app.innerHTML = `<div class="card" data-id="${w.id}">${ctxHTML(w)}${w.ctx?'<p class="note">🙋 Say your reply:</p>':''}<div class="pic ${isSent(w)?'sm':''}">${w.img}</div><div class="en">${w.en}</div><p class="note">🗣️ ${starTxt(w.id,'say')}</p>
+   <div class="row">${w.ctx?'<button class="big c1" id="pl">🔊</button>':''}<button class="big c4" id="mic">🎤 Say it</button><button class="big c5" id="show">👀 Show</button>${flowBtn()}<button class="big c2" id="skip">➡️</button></div>
    <div class="msg" id="msg"></div><div id="srstat" class="srstat"></div></div>`;
-  micBtn(w, ok=>{ if(ok!==null) next(ok); });
-  if(w.ctx){ $('#pl').onclick=()=>playItem(w,false); if(!IOS) playItem(w,false); }
+  const onRes = ok => {
+    if(ok){ flow.on=true; flow.pause=false; mark(w.id,'say',true); header(); flow.retry=0; later(()=>practice(tid, !flow.pause), 1000); }
+    else if(ok===false){ if(flow.on && !flow.pause && flow.retry++<1) later(()=>startSay(w,onRes,'auto'), 800); }
+    else if(auto && flow.on && !flow.pause && flow.retry++<1) later(()=>startSay(w,onRes,'auto'), 400); };
+  micBtn(w, onRes); wireFlow(()=>startSay(w,onRes,'tap'));
+  $('#skip').onclick=()=>{ flow.gen++; clearTimeout(flow.timer); flow.retry=0;
+    if(cur && !(flow.on && !flow.pause && cur.retarget)) cur.finish(null,'left'); practice(tid, flow.on && !flow.pause); };
+  if(w.ctx){ $('#pl').onclick=()=>playItem(w,false); if(!IOS && !auto) playItem(w,false); }
   $('#show').onclick=()=>{ if(cur) cur.finish(null,'left'); say(w.hz);
     $('#msg').innerHTML=`<div class="hz">${w.hz}</div><div class="py">${pyHTML(w.py)}</div>
      <div class="row"><button class="big c1" id="y">✔ I knew it</button><button class="big c4" id="x">✖ Not yet</button></div>`;
-    $('#y').onclick=()=>next(true); $('#x').onclick=()=>next(false); }; }
+    $('#y').onclick=()=>onRes(true); $('#x').onclick=()=>{ mark(w.id,'say',false); header(); }; };
+  if(auto && flow.on && !flow.pause) startSay(w, onRes, 'auto'); }
 
 function playSetup(tid){ const sc=S.profiles.map(()=>0); playTurn(tid, sc, 0, 0); }
 function playTurn(tid, sc, turn, round){ const n=S.profiles.length, ROUNDS=5;
@@ -335,7 +403,7 @@ function challenge(L, mic){ stopGame(); const g=gameId, items=chItems(L,mic), st
         A.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{ if(done) return; const k=ans.splice(+b.dataset.p,1)[0]; app.querySelector(`.tiles [data-k="${k}"]`).disabled=false; draw(); }); };
       draw(); app.querySelectorAll('.tiles .tile').forEach(b=>b.onclick=()=>{ if(done) return; ans.push(+b.dataset.k); b.disabled=true; draw();
         if(ans.length===w.tiles.length){ const ok=ans.map(k=>w.tiles[k]).join('')===w.plain; A.classList.add(ok?'right':'wrong'); answer(ok); } }); }
-    if(T==='say'){ micBtn(w, ok=>{ if(ok!==null) answer(ok); });
+    if(T==='say'){ micBtn(w, ok=>{ if(ok!==null) answer(ok); }, 'challenge');
       $('#pk').onclick=()=>{ if(done) return; if(cur) cur.finish(null,'left'); const box=document.createElement('div'); box.innerHTML=choices(optsFor(w),'hz','wide'); $('#msg').before(box); $('#pk').disabled=true; $('#mic').disabled=true; wire(); }; }
     timer(CH_T[T]); if(audio && !(IOS && T==='say')) audio(); }
   next(); }
