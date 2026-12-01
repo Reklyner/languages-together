@@ -18,7 +18,7 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); 
     await p.goto(URL, { waitUntil: 'networkidle0' });
     const home = async (from) => { await p.click('#homeBtn'); await sleep(300); ok(!!(await p.$('#mLearn')), `${name}: Home works from ${from}`); };
     const ev = f => p.evaluate(f);
-    ok(await p.$eval('footer', e => e.textContent.trim()) === 'v 16', `${name}: footer v 16`);
+    ok(await p.$eval('footer', e => e.textContent.trim()) === 'v 18', `${name}: footer v 18`);
     ok(await ev(() => App.S.prog.p1_zh.w['猫'].say.box === 3), `${name}: existing L1 progress kept`);
     ok(await ev(() => !!App.S.prog.p1_zh.pet && Array.isArray(App.S.prog.p1_zh.stk)), `${name}: old progress gets pet + sticker defaults`);
     // v16 panda: egg at low stars

@@ -6,8 +6,8 @@ let LANG, THEMES, WORDS, LEVELS, DIG, NUMS={}, CH2PY={};
 function setLang(c){ LANG=LANGS[c]||LANGS.zh; THEMES=LANG.themes; DIG=LANG.digits;
   WORDS=THEMES.flatMap(t=>t.words.map(e=>mkItem(t,e)));
   LEVELS=[...new Set(THEMES.map(t=>t.level||1))]; NUMS={}; DIG.forEach((d,i)=>{ if(i) NUMS[d]=''+i; }); CH2PY={};
-  if(LANG.tones) WORDS.forEach(w=>[w,...(w.ctx||[])].forEach(x=>{ const a=align(x.plain,x.py); if(a) [...x.plain].forEach((c,k)=>{ if(a[k]) CH2PY[c]=CH2PY[c]||STRIP(a[k]); }); }));
-  if(LANG.tones) Object.entries({ta:'它塔踏塌榻沓',ni:'妳'}).forEach(([py,cs])=>[...cs].forEach(c=>{ CH2PY[c]=CH2PY[c]||py; })); // common recognizer homophones
+  if(LANG.tones){ WORDS.forEach(w=>[w,...(w.ctx||[])].forEach(x=>{ const a=align(x.plain,x.py); if(a) [...x.plain].forEach((c,k)=>{ if(a[k]) addPy(CH2PY,c,STRIP(a[k])); }); }));
+    mergeHomophones(CH2PY, typeof HOMOPHONES_ZH!=='undefined'&&HOMOPHONES_ZH); }
   pickVoice(); document.documentElement.lang='en'; }
 // Items: vocab words keep id = hz (unchanged progress keys). Phrases (kind 'phr') and dialogues (kind 'dlg') are written with
 // spaces between words (= sentence tiles) and punctuation as separate tokens; a dialogue is lines whose LAST line is the user's reply.
@@ -67,10 +67,6 @@ function ding(good){ if(typeof recState!=='undefined' && recState!=='idle') retu
   o.connect(g); g.connect(actx.destination); const t=actx.currentTime; o.frequency.setValueAtTime(good?660:300,t); if(good) o.frequency.setValueAtTime(990,t+.12);
   g.gain.setValueAtTime(.2,t); g.gain.exponentialRampToValueAtTime(.001,t+.4); o.start(t); o.stop(t+.4);}catch(e){} }
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-// syllable map built from our own word list, for toneless-pinyin matching (handles homophones like 他/她)
-const STRIP = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ü/g,'v').toLowerCase();
-const toPy = t => [...t].map(c=>CH2PY[c]||(/\d/.test(c)?NUMPY(c):c)).join('');
-const NUMPY = d => LANG.digitRom[+d] || d;
 // Speech recognition, tuned for iPad/iPhone Safari:
 // - fresh recognizer per attempt (reusing one after onend is flaky on iOS)
 // - continuous + interim results; we stop it ourselves on a match, a final result, or silence
@@ -85,12 +81,8 @@ if(SR){ ['abort','stop'].forEach(m => { const o = SR.prototype[m]; if(!o) return
   SR.prototype[m] = function(){ if(!allowStop && recState!=='idle') status(m+' called by '+caller()); return o.apply(this, arguments); }; }); }
 if('speechSynthesis' in window){ ['cancel','speak'].forEach(m => { const o = speechSynthesis[m].bind(speechSynthesis);
   speechSynthesis[m] = (...x) => { if(recState!=='idle') status('tts.'+m+' called by '+caller()); return o(...x); }; }); }
-const lcs = (a,b) => { const m=[...a], n=[...b], d=Array(n.length+1).fill(0);
-  for(const x of m){ let prev=0; for(let j=1;j<=n.length;j++){ const t=d[j]; d[j] = x===n[j-1] ? prev+1 : Math.max(d[j],d[j-1]); prev=t; } } return d[n.length]; };
 function listen(w, done){
-  const target = STRIP(w.py).replace(/[\s']/g,''), plain = w.plain||w.hz;
-  const fuzzy = a => { if(!isSent(w) || !LANG.tones) return false; const h=toPy(a).replace(/\d+/g,NUMPY); return lcs(h,target) >= 0.8*target.length; };
-  const match = a => a.includes(plain) || fuzzy(a) || (NUMS[w.hz] && heardNum(a, NUMS[w.hz], LANG)) || (LANG.tones && toPy(a).replace(/\d+/g,NUMPY).includes(target)) || (!LANG.tones && a.includes(plain.replace(/\s/g,'')));
+  const match = a => matchHeard(w, a, {LANG, CH2PY, NUMS, heardNum});
   let finished=false, restarts=0, startedAt=0, heardAny=false, last=[], silence, settle;
   const c = cur = {};
   const finish = (ok, heard) => { if(finished || cur!==c) return; finished=true; clearTimeout(silence); clearTimeout(settle);
