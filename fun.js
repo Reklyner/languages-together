@@ -27,7 +27,7 @@ function chars(){ stopGame(); header(); const ws=charWords().filter(charOpen), s
   if($('#cT')) $('#cT').onclick=()=>trace(); app.querySelectorAll('.cw').forEach(b=>b.onclick=()=>LANG.trace?trace(WORDS.find(w=>w.id===b.dataset.id)):charQuiz('match')); }
 // Match: see the character, tap the picture. Pick: see/hear the picture, tap the character.
 function charQuiz(mode){ header(); const g=gameId, ws=charWords().filter(charOpen); if(!ws.length) return chars();
-  const {w}=pickQ(ws,'read'), opts = mode==='match' ? optsFor(w) : shuffle([w,...lookAlikes(w)]);
+  const {w}=pickQ(ws,'read','chars:'+mode), opts = mode==='match' ? optsFor(w) : shuffle([w,...lookAlikes(w)]);
   app.innerHTML=`<div class="card">${mode==='match'?`<p class="note">📖 What does this say?</p><div class="hzbig cq">${w.hz}</div>`
    :`<p class="note">👀 Which characters are these?</p><div class="pic sm">${w.img}</div><div class="en">${w.en}</div><div class="row"><button class="big c1" id="n">🔊</button></div>`}
    <div class="grid">${opts.map(o=>`<button class="choice ${mode==='pick'?'hzc':''}" data-id="${o.id}">${mode==='match'?`${o.img}<small class="opt">${o.en}</small>`:o.hz}</button>`).join('')}</div>
@@ -43,7 +43,7 @@ let HWp=null; const HW_URL='https://cdn.jsdelivr.net/npm/hanzi-writer@3.7/dist/h
 const loadHW = () => HWp = HWp || new Promise((res,rej)=>{ if(window.HanziWriter) return res(); const s=document.createElement('script'); s.src=HW_URL;
   s.onload=()=>res(); s.onerror=()=>{ HWp=null; rej(new Error('load')); }; document.head.appendChild(s); });
 function trace(w0, k=0, miss=0){ stopGame(); header(); const g=gameId, ws=charWords().filter(charOpen); if(!ws.length) return chars();
-  const w = w0 || pickQ(ws,'read').w, cs=[...w.plain], c=cs[k], size=Math.min(300, Math.round(innerWidth*0.75));
+  const w = w0 || pickQ(ws,'read','chars:trace').w, cs=[...w.plain], c=cs[k], size=Math.min(300, Math.round(innerWidth*0.75));
   app.innerHTML=`<div class="card"><p class="note">✍️ Trace it stroke by stroke${cs.length>1?` · character ${k+1} of ${cs.length}`:''}</p>
    <div class="pic sm">${w.img}</div><div class="py">${pyHTML(w.py)}</div><div class="en">${w.en}</div>
    <div class="hzw">${cs.map((x,i)=>`<span class="${i===k?'on':i<k?'dn':''}">${i<=k?x:'?'}</span>`).join('')}</div>

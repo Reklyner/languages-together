@@ -168,8 +168,11 @@ const unlocked = w => !w.kind || vocabReady(w.level);
 const LOCKMSG = '🔒 Learn the words first';
 const curLevel = () => LEVELS.find(L=>!P().passed[L]) || LEVELS[LEVELS.length-1];
 // practice pool: topic words + ~25% review from earlier levels
-function withReview(ws){ const L=curLevel(), old=WORDS.filter(w=>(w.level||1)<L && unlocked(w)); if(!old.length) return ws;
-  return ws.concat(shuffle(old).slice(0, Math.ceil(ws.length/3))); }
+const reviewPick = {};
+function withReview(ws, key){ const L=curLevel(), old=WORDS.filter(w=>(w.level||1)<L && unlocked(w) && !ws.some(x=>x.id===w.id)); if(!old.length) return ws;
+  const ck = (key||'')+'|'+L+'|'+LANG.code;
+  if(!reviewPick[ck]) reviewPick[ck] = shuffle(old).slice(0, Math.ceil(ws.length/3)).map(w=>w.id);
+  return ws.concat(reviewPick[ck].map(id=>WORDS.find(w=>w.id===id)).filter(Boolean)); }
 
 // ---- screens ----
 function header(){ const p=S.profiles[S.cur]; if(!p){ $('#who').textContent=''; return; } $('#who').textContent = LANG.flag+' '+p.av+' ⭐'+stars(); $('#who').title=EXPLAIN; }
@@ -212,7 +215,7 @@ function themes(next){ stopFlow(); header(); const L=curLevel();
    <span>${lk(t)?'🔒':t.icon}</span>${t.name}<small class="pct">${lk(t)?'Learn the words first':topicPct(t)+'%'}</small></button>`).join('')}</div>`).join('')}
    <div class="grid" style="margin-top:14px"><button class="theme" style="background:#555" data-id="all"><span>🌈</span>All</button></div>
    <p class="note">% = words with 2+ stars both ways. Phrases &amp; Conversation open when 80% of that level's words have 2+ stars. ${EXPLAIN}</p>`;
-  app.querySelectorAll('.theme').forEach(b=>b.onclick=()=>{ if(b.dataset.lk){ $('#msg').innerHTML=`<span class="no">${LOCKMSG}: get 80% of Level ${THEMES.find(t=>t.id===b.dataset.id).level}'s words to 2+ stars (now ${vocabPct(THEMES.find(t=>t.id===b.dataset.id).level)}%).</span>`; return scrollTo(0,0); } next(b.dataset.id); }); }
+  app.querySelectorAll('.theme').forEach(b=>b.onclick=()=>{ if(b.dataset.lk){ $('#msg').innerHTML=`<span class="no">${LOCKMSG}: get 80% of Level ${THEMES.find(t=>t.id===b.dataset.id).level}'s words to 2+ stars (now ${vocabPct(THEMES.find(t=>t.id===b.dataset.id).level)}%).</span>`; return scrollTo(0,0); } resetDecks(); for(const k in reviewPick) delete reviewPick[k]; next(b.dataset.id); }); }
 const wordsOf = id => id==='all' ? WORDS.filter(w=>(w.level||1)<=curLevel() && unlocked(w)) : WORDS.filter(w=>w.theme===id);
 const pyTxt = py => `<span class="pys">${py}</span>`;
 const ctxHTML = w => (w.ctx||[]).length ? `<div class="dlg">${w.ctx.map((l,i)=>`<div class="ln ${(w.ctx.length-i)%2?'them':'me'}"><b>${(w.ctx.length-i)%2?'🧑':'🙋'}</b> ${l.hz}<br>${pyTxt(l.py)}<br><i>${l.en}</i></div>`).join('')}</div>` : '';
@@ -279,16 +282,43 @@ function learn(tid, i=0, auto=false){ if(cur && !(auto && cur.retarget)) cur.fin
   if(auto && flow.on && !flow.pause) startSay(w, onRes, 'auto');
   if(!IOS && !auto) w.ctx?playItem(w):say(w.hz); }
 
-function pickQ(ws, d){ const now=Date.now();
-  const due = ws.filter(w=>rec0(w.id,d).due<=now), pool = due.length ? due : ws.slice();
-  pool.sort((a,b)=>rec0(a.id,d).box-rec0(b.id,d).box);
-  const w = pool[Math.floor(Math.random()*Math.min(4,pool.length))];
-  return {w, opts: optsFor(w)}; }
+// Question deck: each session/topic deals a shuffled deck so every word appears before any repeat.
+// Later rounds still include every word once, plus extra copies of low-star words (spaced apart).
+// Never the same word twice in a row (unless the pool has only one word).
+const decks = {};
+const resetDecks = () => { for (const k in decks) delete decks[k]; };
+function arrangeDeck(bag, last){
+  const counts = new Map();
+  bag.forEach(id => counts.set(id, (counts.get(id)||0)+1));
+  const out = []; let prev = last;
+  while(out.length < bag.length){
+    let best = null, bestN = -1;
+    for(const [id,n] of counts){ if(n>0 && id!==prev && n>bestN){ best=id; bestN=n; } }
+    if(best==null) for(const [id,n] of counts){ if(n>0){ best=id; break; } }
+    out.push(best); counts.set(best, counts.get(best)-1); prev = best;
+  }
+  return out;
+}
+function makeBag(ids, round, d, last){
+  const bag = ids.slice();
+  if(round>0) ids.forEach(id=>{ const extra=Math.max(0, 2-star(id,d)); for(let i=0;i<extra;i++) bag.push(id); });
+  return arrangeDeck(shuffle(bag), last);
+}
+function drawDeck(key, pool, d){
+  const ids = [...new Set(pool.map(w=>w.id))];
+  const sig = ids.join('\u0001');
+  let dk = decks[key];
+  if(!dk || dk.sig!==sig) dk = decks[key] = {sig, ids, bag:[], round:0, last:null};
+  if(!dk.bag.length){ dk.bag = makeBag(dk.ids, dk.round, d, dk.last); dk.round++; }
+  const id = dk.bag.shift(); dk.last = id;
+  return pool.find(w=>w.id===id) || WORDS.find(w=>w.id===id);
+}
+function pickQ(ws, d, key){ const w = drawDeck(key || ('q:'+d), ws, d); return {w, opts: optsFor(w)}; }
 const optsFor = (w, n=3) => shuffle([w,...shuffle(WORDS.filter(x=>x.id!==w.id && (isSent(w)?x.en!==w.en:x.img!==w.img) && x.py!==w.py && x.theme===w.theme)).slice(0,n)]);
 // choice face: picture for words, English meaning for phrases, the reply (characters + pinyin) for dialogues
 const face = (o, mode) => mode==='hz' || o.ctx ? `<span class="opt">${o.hz}<br>${pyTxt(o.py)}</span>` : isSent(o) || mode==='en' ? `<span class="opt">${o.en}</span>` : o.img;
 // Listen & tap: hear the word, tap the picture ('hear' stars). Correct (and misses, after a peek) auto-advance; Pause stops that.
-function quiz(ws, onAnswer, extra=''){ const {w,opts}=pickQ(ws,'hear');
+function quiz(ws, onAnswer, extra='', deckKey){ const {w,opts}=pickQ(ws,'hear', deckKey);
   app.innerHTML = `${extra}<div class="row"><button class="big c1" id="n">🔊</button><button class="big c5" id="s">🐢</button>${flowBtn()}</div>
    ${w.ctx?ctxHTML(w)+'<p class="note">🙋 Pick your reply:</p>':isSent(w)?'<p class="note">What does it mean?</p>':''}
    <div class="grid ${isSent(w)?'wide':''}">${opts.map(o=>`<button class="choice" data-id="${o.id}">${face(o)}</button>`).join('')}</div>
@@ -302,9 +332,9 @@ function quiz(ws, onAnswer, extra=''){ const {w,opts}=pickQ(ws,'hear');
     b.classList.add(ok?'right':'wrong'); app.querySelector(`[data-id="${w.id}"]`).classList.add('right');
     $('#msg').innerHTML = (ok?'🎉 ':'💪 ')+`${w.hz} ${pyHTML(w.py)}`; ding(ok); if(!ok) setTimeout(()=>say(w.hz),300);
     later(()=>onAnswer(w,ok), ok?1200:2200); }); }
-function hearTap(tid){ flow.on=true; header(); quiz(withReview(wordsOf(tid)), (w,ok)=>{ mark(w.id,'hear',ok); if(!flow.pause) hearTap(tid); }); }
+function hearTap(tid){ flow.on=true; header(); quiz(withReview(wordsOf(tid), tid), (w,ok)=>{ mark(w.id,'hear',ok); if(!flow.pause) hearTap(tid); }, '', 'hear:'+tid); }
 // Practice (say): see the picture, say the word ('say' stars)
-function practice(tid, auto=false){ if(cur && !(auto && cur.retarget)) cur.finish(null,'left'); header(); const {w}=pickQ(withReview(wordsOf(tid)),'say');
+function practice(tid, auto=false){ if(cur && !(auto && cur.retarget)) cur.finish(null,'left'); header(); const {w}=pickQ(withReview(wordsOf(tid), tid),'say','say:'+tid);
   app.innerHTML = `<div class="card" data-id="${w.id}">${ctxHTML(w)}${w.ctx?'<p class="note">🙋 Say your reply:</p>':''}<div class="pic ${isSent(w)?'sm':''}">${w.img}</div><div class="en">${w.en}</div><p class="note">🗣️ ${starTxt(w.id,'say')}</p>
    <div class="row">${w.ctx?'<button class="big c1" id="pl">🔊</button>':''}<button class="big c4" id="mic">🎤 Say it</button><button class="big c5" id="show">👀 Show</button>${flowBtn()}<button class="big c2" id="skip">➡️</button></div>
    <div class="msg" id="msg"></div><div id="srstat" class="srstat"></div></div>`;
@@ -332,7 +362,7 @@ function playTurn(tid, sc, turn, round){ const n=S.profiles.length, ROUNDS=5;
   const bar=`<div class="score">${S.profiles.map((q,i)=>`<span class="${i===turn?'cur':''}">${q.av} ${q.name} ${sc[i]}</span>`).join(' · ')}</div>
    <div class="msg">${p.av} ${p.name}!</div>`;
   quiz(wordsOf(tid), (w,ok)=>{ if(ok) sc[turn]++; const prev=S.cur; S.cur=turn; mark(w.id,'hear',ok); S.cur=prev; save();
-    playTurn(tid, sc, (turn+1)%n, round+1); }, bar); }
+    playTurn(tid, sc, (turn+1)%n, round+1); }, bar, 'play:'+tid); }
 
 // ---- levels & Level Challenge ----
 function level(){ header(); stopGame(); const L=curLevel(), pr=P(), ready=levelReady(L), done=pr.passed[L], b=pr.boss[L]||{};
@@ -361,8 +391,9 @@ function chStart(L){ stopGame(); header();
 function chTypes(w, mic){ if(w.ctx) return mic?['reply','reply','say']:['reply'];
   if(isSent(w)) return (mic?['say']:[]).concat(w.tiles.length>=3?['build','build','mean']:['mean']);
   return (mic?['say']:[]).concat(charOpen(w)?['tap','read']:['tap']); }
-function chItems(L, mic){ const pool=WORDS.filter(w=>w.level<=L && (unlocked(w)||w.level===L)), wk=w=>star(w.id,'say')+star(w.id,'hear')+Math.random()*2;
-  const pick=(ws,n)=>ws.slice().sort((a,b)=>wk(a)-wk(b)).slice(0,n);
+function chItems(L, mic){ const pool=WORDS.filter(w=>w.level<=L && (unlocked(w)||w.level===L));
+  // shuffle first so equal-star words are not stuck in list order, then prefer fewer stars
+  const pick=(ws,n)=>shuffle(ws).sort((a,b)=>(star(a.id,'say')+star(a.id,'hear'))-(star(b.id,'say')+star(b.id,'hear'))).slice(0,n);
   const now=pool.filter(w=>w.level===L), old=pool.filter(w=>w.level<L), nOld=old.length?Math.min(old.length,Math.round(CH_N/3)):0;
   return shuffle(pick(now,CH_N-nOld).concat(pick(old,nOld))).slice(0,CH_N).map(w=>{ const ts=chTypes(w,mic); return {w,type:ts[Math.floor(Math.random()*ts.length)]}; }); }
 let chTimer=null;
@@ -457,3 +488,5 @@ function rain(tap){ stopGame(); const g=gameId; let drops=[], pops=0, miss=0, sp
       if(g===gameId) setTimeout(hear, 150); }); } }
 $('#homeBtn').onclick=()=>{ try{speechSynthesis.cancel();}catch(e){} home(); };
 setLang('zh');
+
+window.__deck = { pickQ, resetDecks, withReview, wordsOf, P };
